@@ -3,30 +3,70 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Image Editing Requests</title>
+  <meta name="description" content="Raise, track and deliver image editing requests.">
+  <meta name="theme-color" content="#4F46E5">
+  <title>Artilo</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <!-- Theme before first paint (no flash): saved choice, else the computer's setting -->
+  <script>
+    (function () {
+      var t = "system";
+      try { t = localStorage.getItem("artilo.theme") || "system"; } catch (e) {}
+      var dark = t === "dark" || (t === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
   <!-- Google Identity Services: token for Drive uploads and Gmail emails -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script type="module" src="js/app.js"></script>
+  <!-- If the app can't start (no internet, a blocked script), show a clear message instead of a spinner forever -->
+  <script>
+    setTimeout(function () {
+      if (window.__appStarted) return;
+      var loading = document.getElementById("loadingView");
+      var failed = document.getElementById("startFailed");
+      if (loading) loading.classList.add("hidden");
+      if (failed) failed.classList.remove("hidden");
+    }, 20000);
+  </script>
 </head>
 <body>
 
   <!-- Loading -->
-  <div id="loadingView" class="center-screen"><div class="spinner"></div></div>
+  <div id="loadingView" class="center-screen boot" aria-busy="true">
+    <div class="boot-inner" role="status" aria-label="Loading Artilo">
+      <div class="wordmark lg"><svg class="logo-mark" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lgA1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D63FF"/><stop offset="1" stop-color="#4338CA"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lgA1)"/><path d="M10 23.5 15.2 8.6c.3-.8 1.3-.8 1.6 0L22 23.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 18.2h6.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="24.2" cy="23.4" r="1.9" fill="#FFB4A8"/></svg><span>Artilo</span></div>
+      <div class="tool-loader" data-tool="pencil"></div>
+    </div>
+  </div>
+
+  <!-- The app couldn't start -->
+  <section id="startFailed" class="center-screen hidden">
+    <div class="login-card">
+      <div class="wordmark lg"><svg class="logo-mark" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lgA2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D63FF"/><stop offset="1" stop-color="#4338CA"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lgA2)"/><path d="M10 23.5 15.2 8.6c.3-.8 1.3-.8 1.6 0L22 23.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 18.2h6.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="24.2" cy="23.4" r="1.9" fill="#FFB4A8"/></svg><span>Artilo</span></div>
+      <h1>We couldn't load the app</h1>
+      <p class="muted">Check your internet connection, then refresh the page. If it still doesn't load, contact your admin.</p>
+      <button class="btn btn-primary wide" onclick="location.reload()">Refresh</button>
+    </div>
+  </section>
 
   <!-- Login / no access -->
-  <section id="loginView" class="center-screen hidden">
+  <section id="loginView" class="center-screen login-screen hidden">
+    <div class="login-art" aria-hidden="true">
+      <svg viewBox="0 0 600 600" class="login-doodle"><path class="ld-line" d="M60 420 C 160 300, 240 520, 340 380 S 520 260, 560 330"/><path class="ld-line l2" d="M40 160 C 140 90, 230 210, 320 140 S 480 60, 570 120"/></svg>
+    </div>
     <div class="login-card">
-      <div class="brand-mark">IE</div>
+      <div class="wordmark lg"><svg class="logo-mark" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lgA3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D63FF"/><stop offset="1" stop-color="#4338CA"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lgA3)"/><path d="M10 23.5 15.2 8.6c.3-.8 1.3-.8 1.6 0L22 23.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 18.2h6.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="24.2" cy="23.4" r="1.9" fill="#FFB4A8"/></svg><span>Artilo</span></div>
       <div id="loginForm">
-        <h1>Image Editing Requests</h1>
+        <h1>Image requests, from brief to delivery</h1>
         <p class="muted">Sign in with your @<span id="loginDomain"></span> Google account.</p>
         <button id="loginBtn" class="btn btn-google">
           <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.6 0 20.2 0 24s.9 7.4 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.3 0-11.6-4.2-13.5-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
-          Sign in with Google
+          <span class="btn-label">Sign in with Google</span>
         </button>
       </div>
       <div id="noAccess" class="hidden">
@@ -34,28 +74,70 @@
         <p class="muted">You're signed in as <strong id="noAccessEmail"></strong>, but this account hasn't been added to the app yet.</p>
         <button id="otherAccountBtn" class="btn btn-ghost wide">Use another account</button>
       </div>
-      <p id="loginError" class="error-text"></p>
+      <p id="loginError" class="error-text" role="alert"></p>
     </div>
   </section>
 
   <!-- App -->
-  <section id="appView" class="hidden">
+  <section id="appView" class="app-shell hidden">
+    <!-- Sidebar (collapses to icons; a drawer on phones) -->
+    <aside id="sidebar" class="sidebar" aria-label="Main menu">
+      <div class="sb-brand">
+        <svg class="logo-mark" width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lgA4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6D63FF"/><stop offset="1" stop-color="#4338CA"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lgA4)"/><path d="M10 23.5 15.2 8.6c.3-.8 1.3-.8 1.6 0L22 23.5" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12.6 18.2h6.8" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><circle cx="24.2" cy="23.4" r="1.9" fill="#FFB4A8"/></svg>
+        <span class="sb-title">Artilo</span>
+      </div>
+      <nav class="sb-nav">
+        <button class="sb-link active" data-page="dashboard" title="Dashboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="sb-text">Dashboard</span></button>
+        <button class="sb-link" data-page="requests" id="navRequests" title="Requests"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="sb-text" id="navRequestsText">Requests</span></button>
+        <button class="sb-link" data-page="support" title="Help &amp; support"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6"/><path d="M12 17h.01"/></svg><span class="sb-text">Help &amp; support</span><span id="supportBadge" class="sb-badge hidden"></span></button>
+        <button class="sb-link hidden" data-page="users" id="navUsers" title="Users"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg><span class="sb-text">Users</span></button>
+      </nav>
+      <div class="sb-foot">
+        <button class="sb-link" id="guideBtnSide" title="App guide"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7"/></svg><span class="sb-text">App guide</span></button>
+        <button id="sidebarToggle" class="sb-toggle" title="Collapse menu" aria-label="Collapse menu" aria-expanded="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 10l-2 2 2 2"/></svg>
+          <span class="sb-text">Collapse</span>
+        </button>
+        <div class="sb-version" id="sbVersion" title="Artilo version"></div>
+      </div>
+    </aside>
+    <div id="sidebarBackdrop" class="sb-backdrop hidden"></div>
+
+    <div class="main-col">
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand-mark sm">IE</div>
-        <span class="app-title">Image Editing Requests</span>
-        <nav class="nav">
-          <button id="navRequests" class="nav-link active">Requests</button>
-          <button id="navUsers" class="nav-link hidden">Users</button>
-        </nav>
+        <button id="menuBtn" class="icon-btn menu-btn" aria-label="Open menu" title="Menu">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <h1 id="pageTitle" class="page-title">Dashboard</h1>
       </div>
       <div class="topbar-right">
-        <button id="addRequestBtn" class="btn btn-primary hidden">
+        <button id="addRequestBtn" class="btn btn-primary hidden" title="Raise request">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          Raise request
+          <span class="btn-label">Raise request</span>
         </button>
+        <button id="themeBtn" class="icon-btn theme-btn" type="button" aria-label="Switch to dark mode" title="Switch to dark mode">
+          <svg class="i-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.3A8.5 8.5 0 0 1 9.7 3.5a8.5 8.5 0 1 0 10.8 10.8z"/></svg>
+          <svg class="i-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>
+        </button>
+        <div class="notif">
+          <button id="notifBtn" class="icon-btn notif-btn" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" title="Notifications">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+            <span id="notifBadge" class="notif-badge hidden"></span>
+          </button>
+          <div id="notifPanel" class="notif-panel hidden" role="dialog" aria-label="Notifications">
+            <div class="notif-head">
+              <strong>Notifications</strong>
+              <button type="button" id="notifMarkAll" class="link-btn small hidden">Mark all as read</button>
+            </div>
+            <div id="notifList" class="notif-list"></div>
+            <div class="notif-foot">
+              <button type="button" id="notifHelp" class="link-btn small">Help &amp; support</button>
+            </div>
+          </div>
+        </div>
         <div class="profile">
-          <button id="profileBtn" class="avatar-btn" aria-label="Account menu">
+          <button id="profileBtn" class="avatar-btn" aria-label="Account menu" aria-haspopup="true" aria-expanded="false">
             <img id="profileImg" alt="" referrerpolicy="no-referrer" class="hidden">
             <span id="profileInitials" class="avatar-initials"></span>
           </button>
@@ -65,20 +147,81 @@
               <span id="profileEmail" class="muted small"></span>
               <span id="profileRole" class="role-pill"></span>
             </div>
-            <button id="logoutBtn" class="dropdown-item">Log out</button>
+            <div class="dropdown-theme">
+              <span class="muted small">Theme</span>
+              <div class="seg-mini" id="themeSeg" role="radiogroup" aria-label="Theme">
+                <button type="button" data-theme-set="light" role="radio">Light</button>
+                <button type="button" data-theme-set="dark" role="radio">Dark</button>
+                <button type="button" data-theme-set="system" role="radio">Auto</button>
+              </div>
+            </div>
+            <button id="guideBtn" class="dropdown-item">App guide (PDF)</button>
+            <button id="helpBtn" class="dropdown-item">Help &amp; support</button>
+            <div class="dropdown-sep"></div>
+            <button id="logoutBtn" class="dropdown-item logout-item">Log out</button>
+            <div id="appVersion" class="dropdown-version muted small"></div>
           </div>
         </div>
       </div>
     </header>
 
     <main class="container">
-      <!-- Requests -->
-      <div id="requestsPage">
-        <div class="toolbar">
-          <div class="filters" id="statusFilters"></div>
-          <div class="search-box">
-            <input id="searchInput" type="search" class="input" placeholder="Search name, subject, email, or SKU code + Enter">
+      <!-- Dashboard (overview) -->
+      <div id="dashboardPage" class="page">
+        <div class="dash-head">
+          <div>
+            <h2 id="dashGreeting" class="dash-greeting">Overview</h2>
+            <p class="muted" id="dashSub"></p>
           </div>
+          <div class="dash-tools" role="group" aria-label="Report">
+            <div class="rp-period">
+              <select id="rpPeriod" class="input slim" aria-label="Report period" title="Period for the report download">
+                <option value="this_month">This month</option>
+                <option value="last_month">Last month</option>
+                <option value="last_30">Last 30 days</option>
+                <option value="this_year">This year</option>
+                <option value="last_year">Last year</option>
+                <option value="custom">Custom dates…</option>
+              </select>
+              <span id="rpCustom" class="rp-custom hidden">
+                <input type="date" id="rpFrom" class="input slim" aria-label="From date">
+                <span class="muted small">to</span>
+                <input type="date" id="rpTo" class="input slim" aria-label="To date">
+              </span>
+              <span id="rpHint" class="muted xsmall rp-hint"></span>
+            </div>
+            <div class="icon-group">
+              <button type="button" class="tool-btn" data-report="xlsx" title="Download Excel report (.xlsx)" aria-label="Download Excel report">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 13 4 5M13 13l-4 5"/></svg><span>Excel</span></button>
+              <button type="button" class="tool-btn" data-report="csv" title="Download CSV report" aria-label="Download CSV report">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8M8 17h8"/></svg><span>CSV</span></button>
+              <button type="button" class="tool-btn" data-report="pdf" title="Download PDF report" aria-label="Download PDF report">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg><span>PDF</span></button>
+              <span class="icon-sep" aria-hidden="true"></span>
+              <button type="button" id="dashRefresh" class="tool-btn" title="Refresh the dashboard" aria-label="Refresh the dashboard">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+            </div>
+          </div>
+        </div>
+        <div id="dashBody"><div class="empty"><div class="tool-loader" data-tool="pencil" role="status" aria-label="Loading overview"></div></div></div>
+      </div>
+
+      <!-- Requests -->
+      <div id="requestsPage" class="page hidden">
+        <div class="toolbar">
+          <div class="filters" id="statusFilters" role="tablist" aria-label="Filter by status"></div>
+          <div class="search-box">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="searchInput" type="search" class="input" placeholder="Search requests" aria-label="Search requests" autocomplete="off">
+            <span class="search-hint">Press Enter to find a SKU code</span>
+          </div>
+        </div>
+        <div id="retentionBar" class="alert alert-warn retention-bar hidden" role="status">
+          <span id="retentionText"></span>
+          <span class="retention-actions">
+            <button id="retentionEmail" class="btn btn-ghost btn-sm hidden">Email admins</button>
+            <button id="retentionReview" class="btn btn-outline btn-sm">Review deleted requests</button>
+          </span>
         </div>
         <div id="skuSearchBar" class="alert alert-info row-between hidden">
           <span id="skuSearchInfo"></span>
@@ -86,28 +229,30 @@
         </div>
         <div class="card table-card">
           <div class="table-wrap">
-            <table class="table">
+            <table class="table requests-table">
+              <colgroup>
+                <col><col style="width:146px"><col style="width:168px"><col style="width:112px">
+                <col style="width:132px"><col style="width:142px"><col style="width:92px"><col style="width:172px"><col style="width:44px">
+              </colgroup>
               <thead>
                 <tr>
-                  <th>SKU code / name</th>
-                  <th>Subject</th>
-                  <th>Message</th>
+                  <th>Request</th>
+                  <th>Type of work</th>
                   <th id="colRequestedBy">Requested by</th>
-                  <th>Raised</th>
-                  <th>Due</th>
+                  <th>Dates</th>
                   <th>Status</th>
-                  <th>Excel / files</th>
+                  <th>Request files</th>
                   <th>Output</th>
-                  <th>Action</th>
-                  <th class="center">History</th>
+                  <th>Actions</th>
+                  <th class="center history-cell"><span class="sr-only">History</span></th>
                 </tr>
               </thead>
               <tbody id="requestBody"></tbody>
             </table>
           </div>
-          <div id="listLoading" class="empty"><div class="spinner"></div></div>
+          <div id="listLoading" class="empty"><div class="tool-loader" data-tool="brush" role="status" aria-label="Loading requests"></div></div>
           <div id="emptyState" class="empty hidden">
-            <p class="strong">No requests here</p>
+            <p class="strong" id="emptyTitle">No requests here</p>
             <p class="muted" id="emptyText"></p>
           </div>
           <div class="table-footer">
@@ -119,31 +264,123 @@
       <!-- Users (admins) -->
       <div id="usersPage" class="page hidden">
         <div class="page-head">
-          <h1>Users</h1>
-          <p class="muted">Only people listed here can sign in. Admins raise and manage requests; contributors edit and upload.</p>
+          <p class="muted">Only people listed here can sign in. <b>Admin</b>: everything, including users. <b>Contributor</b>: raises, edits and deletes their own requests. <b>Editor</b>: starts work and uploads the finished files.</p>
         </div>
-        <form id="addUserForm" class="card add-user">
-          <input id="newUserEmail" class="input" type="email" placeholder="name@bigbasket.com" required>
-          <select id="newUserRole" class="input">
-            <option value="contributor">Contributor</option>
-            <option value="admin">Admin</option>
+        <div class="users-stats" id="usersStats"></div>
+        <form id="addUserForm" class="card add-user" novalidate>
+          <input id="newUserEmail" class="input" type="email" placeholder="name@company.com" aria-label="Email address" autocomplete="off" required>
+          <select id="newUserRole" class="input" aria-label="Role">
+            <option value="editor">Editor (start + upload work)</option>
+            <option value="contributor">Contributor (raise requests)</option>
+            <option value="admin">Admin (everything)</option>
           </select>
-          <button class="btn btn-primary">Add person</button>
+          <button class="btn btn-primary" id="addUserBtn">Add person</button>
+          <button type="button" class="btn btn-ghost add-many" id="addManyBtn" title="Paste a list of email addresses">Add several…</button>
         </form>
+        <div class="toolbar users-toolbar">
+          <div class="filters" id="userFilters" role="tablist" aria-label="Filter users">
+            <button type="button" class="chip active" data-uf="all" role="tab" aria-selected="true">All <span class="chip-count" data-ucount="all"></span></button>
+            <button type="button" class="chip" data-uf="admin" role="tab" aria-selected="false">Admins <span class="chip-count" data-ucount="admin"></span></button>
+            <button type="button" class="chip" data-uf="contributor" role="tab" aria-selected="false">Contributors <span class="chip-count" data-ucount="contributor"></span></button>
+            <button type="button" class="chip" data-uf="editor" role="tab" aria-selected="false">Editors <span class="chip-count" data-ucount="editor"></span></button>
+            <button type="button" class="chip" data-uf="never" role="tab" aria-selected="false">Never signed in <span class="chip-count" data-ucount="never"></span></button>
+            <button type="button" class="chip" data-uf="inactive" role="tab" aria-selected="false">No access <span class="chip-count" data-ucount="inactive"></span></button>
+          </div>
+          <div class="u-tools">
+            <select id="userSort" class="input slim" aria-label="Sort people">
+              <option value="name">Sort: Name</option>
+              <option value="recent">Sort: Last sign-in</option>
+              <option value="role">Sort: Role</option>
+            </select>
+            <button type="button" id="userExport" class="btn btn-ghost btn-sm" title="Download the list as a CSV file">Export CSV</button>
+            <div class="search-box">
+              <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="userSearch" type="search" class="input" placeholder="Search name or email" aria-label="Search users" autocomplete="off">
+            </div>
+          </div>
+        </div>
+
+        <!-- Shown when people are ticked -->
+        <div id="userBulkBar" class="bulk-bar hidden" role="region" aria-label="Actions for selected people">
+          <span id="userBulkCount" class="strong"></span>
+          <span class="bulk-actions">
+            <select id="userBulkRole" class="input slim" aria-label="Change role of selected people">
+              <option value="">Change role to…</option>
+              <option value="editor">Editor</option>
+              <option value="contributor">Contributor</option>
+              <option value="admin">Admin</option>
+            </select>
+            <button type="button" id="userBulkEnable" class="btn btn-outline btn-sm">Give access</button>
+            <button type="button" id="userBulkDisable" class="btn btn-outline btn-sm">Remove access</button>
+            <button type="button" id="userBulkDelete" class="btn btn-danger-ghost btn-sm">Delete from list</button>
+            <button type="button" id="userBulkClear" class="btn btn-ghost btn-sm">Clear selection</button>
+          </span>
+        </div>
+
         <div class="card table-card">
           <div class="table-wrap">
-            <table class="table compact">
-              <thead><tr><th>Person</th><th>Role</th><th>Access</th><th>Last sign-in</th></tr></thead>
+            <table class="table compact users-table">
+              <thead><tr>
+                <th class="sel-cell"><input type="checkbox" id="userSelectAll" class="sel-box" aria-label="Select everyone shown"></th>
+                <th>Person</th><th>Role</th><th>Access</th><th>Last sign-in</th>
+              </tr></thead>
               <tbody id="userBody"></tbody>
             </table>
           </div>
+          <div id="usersLoading" class="empty"><div class="tool-loader" data-tool="ruler" role="status" aria-label="Loading users"></div></div>
+        </div>
+      </div>
+      <!-- Help & support (everyone; admins also see all tickets) -->
+      <div id="supportPage" class="page hidden">
+        <div class="support-top">
+          <div class="page-head">
+            <p class="muted">Report a problem, suggest an idea or ask a question. Every ticket and its replies are listed here.</p>
+          </div>
+          <button type="button" id="newTicketBtn" class="btn btn-primary">New ticket</button>
+        </div>
+        <div class="card support-contact">
+          <div>
+            <strong>Need urgent help?</strong>
+            <span class="muted">Email the app admin:</span>
+          </div>
+          <span class="mail-tag" id="supportEmailTag"></span>
+        </div>
+        <div class="toolbar support-toolbar">
+          <div class="filters" id="supportScope" role="tablist" aria-label="Whose tickets">
+            <button type="button" class="chip active" data-scope="mine" role="tab" aria-selected="true">My tickets</button>
+            <button type="button" class="chip hidden" data-scope="all" role="tab" aria-selected="false" id="scopeAll">All tickets <span class="chip-count" id="allNewCount"></span></button>
+          </div>
+          <div class="filters" id="supportStatus" role="tablist" aria-label="Status">
+            <button type="button" class="chip active" data-st="new" role="tab" aria-selected="true">Open</button>
+            <button type="button" class="chip" data-st="resolved" role="tab" aria-selected="false">Resolved</button>
+            <button type="button" class="chip" data-st="all" role="tab" aria-selected="false">All</button>
+          </div>
+        </div>
+        <div class="card table-card">
+          <div class="table-wrap">
+            <table class="table tickets-table">
+              <thead><tr><th>Ticket</th><th class="col-from">From</th><th>Status</th><th>Replies</th><th>Last update</th></tr></thead>
+              <tbody id="ticketBody"></tbody>
+            </table>
+          </div>
+          <div id="ticketLoading" class="empty"><div class="spinner" role="status" aria-label="Loading tickets"></div></div>
         </div>
       </div>
     </main>
+    </div>
   </section>
 
+  <!-- A newer version was deployed while this tab was open -->
+  <div id="updateBar" class="reconnect-bar update-bar hidden" role="status">
+    <span id="updateBarText">A new version of the app is available.</span>
+    <span class="update-actions">
+      <button id="updateLater" class="btn btn-ghost btn-sm">Later</button>
+      <button id="updateBtn" class="btn btn-primary btn-sm">Refresh now</button>
+    </span>
+  </div>
+
   <!-- Google session expired during an upload -->
-  <div id="reconnectBar" class="reconnect-bar hidden">
+  <div id="reconnectBar" class="reconnect-bar hidden" role="alert">
     <span>Your Google session expired. Uploads are paused.</span>
     <button id="reconnectBtn" class="btn btn-primary btn-sm">Reconnect and continue</button>
   </div>

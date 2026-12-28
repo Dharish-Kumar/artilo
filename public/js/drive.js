@@ -1,5 +1,6 @@
 // Google Drive API helpers (Shared Drives). Files go straight from the browser to Drive.
 import { getGoogleToken as getDriveToken, invalidateGoogleToken as invalidateDriveToken } from "./auth.js";
+import { AppError } from "./ui.js";
 
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD_API = "https://www.googleapis.com/upload/drive/v3/files";
@@ -14,14 +15,19 @@ export const folderLink = id => `https://drive.google.com/drive/folders/${id}`;
 export const fileLink = id => `https://drive.google.com/file/d/${id}/view`;
 export const isFolder = item => item.mimeType === FOLDER_MIME;
 
+// Keeps Google's status and reason for friendlyError(); the raw text only goes to the console.
 async function apiError(res) {
   let msg = `Google Drive error ${res.status}`;
+  let reason = "";
   try {
     const j = await res.json();
     if (j?.error?.message) msg = j.error.message;
+    reason = j?.error?.errors?.[0]?.reason || j?.error?.status || "";
   } catch { /* ignore */ }
   const err = new Error(msg);
+  err.name = "DriveError";
   err.status = res.status;
+  err.reason = reason;
   return err;
 }
 
@@ -41,7 +47,10 @@ async function driveFetch(url, options = {}, retries = 5) {
     try {
       res = await fetch(url, { ...options, headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` } });
     } catch (err) {
-      if (attempt >= retries) throw new Error("Network error: " + err.message);
+      if (attempt >= retries) {
+        console.error("[ImageRequests] network", err);
+        throw new AppError("Couldn't reach Google Drive. Check your internet connection and try again.", { network: true });
+      }
       await sleep(backoff(attempt));
       continue;
     }
@@ -145,11 +154,12 @@ export async function uploadFile(file, parentId, name = file.name) {
         body: JSON.stringify(meta)
       });
       const location = init.headers.get("Location");
-      if (!location) throw new Error("Drive didn't return an upload address.");
+      if (!location) throw new AppError("Google Drive didn't accept the upload. Please try again.", { status: 503 });
       const res = await driveFetch(location, { method: "PUT", headers: { "Content-Type": type }, body: file }, 0);
       return done(await res.json());
     } catch (err) {
-      const retryable = !err.status || [401, 403, 404, 410, 429].includes(err.status) || err.status >= 500;
+      const retryable = err.network || !err.status || [401, 404, 410, 429].includes(err.status) || err.status >= 500 ||
+        (err.status === 403 && /rate/i.test(err.reason || ""));
       if (!retryable || attempt >= 3) throw err;
       await sleep(backoff(attempt));
     }

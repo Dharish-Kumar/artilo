@@ -4,7 +4,7 @@ import {
   doc, getDoc, setDoc, updateDoc, serverTimestamp
 } from "./firebase.js";
 import { ALLOWED_DOMAIN, BOOTSTRAP_ADMINS, GOOGLE_CLIENT_ID } from "./config.js";
-import { $, show } from "./ui.js";
+import { $, show, AppError, reportError } from "./ui.js";
 
 let currentUser = null;
 export const ROLES = ["admin", "contributor", "editor"];
@@ -18,7 +18,10 @@ export async function login() {
   await signInWithPopup(auth, provider);
 }
 
-export async function logout() {
+// Signs out. reason (optional) is shown on the sign-in screen, e.g. after automatic sign-out.
+let logoutReason = "";
+export async function logout(reason = "") {
+  logoutReason = reason;
   if (window.google?.accounts?.oauth2 && token) google.accounts.oauth2.revoke(token, () => {});
   token = null;
   expiry = 0;
@@ -31,8 +34,9 @@ export function watchAuth(cb) {
   onAuthStateChanged(auth, async fbUser => {
     if (!fbUser) {
       currentUser = null;
-      cb({ status: "signedOut", error: pendingError });
+      cb({ status: "signedOut", error: pendingError || logoutReason });
       pendingError = "";
+      logoutReason = "";
       return;
     }
     const email = (fbUser.email || "").toLowerCase();
@@ -64,7 +68,7 @@ export function watchAuth(cb) {
       };
       cb({ status: "ready", user: currentUser });
     } catch (err) {
-      pendingError = "Couldn't check your access: " + err.message;
+      pendingError = "We couldn't check your access. " + reportError(err, "access check");
       await signOut(auth);
     }
   });
@@ -89,24 +93,29 @@ let waiting = [];
 
 function initClient() {
   if (client) return client;
-  if (!window.google?.accounts?.oauth2) throw new Error("Google sign-in is still loading. Try again in a moment.");
+  if (!window.google?.accounts?.oauth2) throw new AppError("Google is still loading. Wait a moment and try again.");
   client = google.accounts.oauth2.initTokenClient({
     client_id: GOOGLE_CLIENT_ID,
     scope: SCOPES.join(" "),
     callback: resp => {
-      if (resp.error) return settle(new Error(resp.error_description || resp.error));
+      if (resp.error) {
+        console.warn("[ImageRequests] Google token error", resp);
+        return settle(new AppError(resp.error === "access_denied"
+          ? "Google access wasn't allowed. Click again and allow access to continue."
+          : "Couldn't connect to Google. Please try again."));
+      }
       token = resp.access_token;
       expiry = Date.now() + (Number(resp.expires_in) || 3600) * 1000;
       gmailOk = google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPES[1], SCOPES[2]);
       if (!google.accounts.oauth2.hasGrantedAllScopes(resp, SCOPES[0])) {
-        return settle(new Error("Google Drive access is needed. Click again and tick the Drive permission."));
+        return settle(new AppError("Google Drive access is needed. Click again and tick the Google Drive permission."));
       }
       settle(null, token);
     },
-    error_callback: err => settle(new Error(
-      err?.type === "popup_closed" ? "The Google permission window was closed."
-        : err?.type === "popup_failed_to_open" ? "The browser blocked the Google popup. Allow popups for this site."
-          : "Google access wasn't granted."
+    error_callback: err => settle(new AppError(
+      err?.type === "popup_closed" ? "The Google window was closed before access was allowed. Please try again."
+        : err?.type === "popup_failed_to_open" ? "Your browser blocked the Google window. Allow pop-ups for this site and try again."
+          : "Google access wasn't allowed. Please try again."
     ))
   });
   return client;

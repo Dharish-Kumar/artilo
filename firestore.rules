@@ -15,9 +15,11 @@ service cloud.firestore {
     }
     function me() { return request.auth.token.email.lower(); }
     function userPath() { return /databases/$(database)/documents/users/$(me()); }
-    function hasUser() { return exists(userPath()); }
+    // One document read per check (Firestore allows only 10 per write and 20 per transaction).
+    // No users document → the read fails → access is refused, as before.
     function role() {
-      return hasUser() && get(userPath()).data.active == true ? get(userPath()).data.role : '';
+      let u = get(userPath()).data;
+      return u.get('active', false) == true ? u.get('role', '') : '';
     }
     // Admin: everything · Contributor: raise/edit/delete own requests · Editor: start + upload
     function isAdmin()       { return signedIn() && (isBootstrap() || role() == 'admin'); }
@@ -37,7 +39,8 @@ service cloud.firestore {
       allow update: if (isAdmin() && request.resource.data.role in ['admin', 'contributor', 'editor']
                          && !(email == me() && (request.resource.data.role != 'admin' || request.resource.data.active != true)))
                     || (signedIn() && email == me() && changed(['name', 'photo', 'lastLogin']));
-      allow delete: if false;
+      // Admins can delete people from the list, but not themselves
+      allow delete: if isAdmin() && email != me();
     }
 
     /* ---------- Requests ---------- */
@@ -47,19 +50,28 @@ service cloud.firestore {
       function mine() { return cur().assignedTo != null && cur().assignedTo.email == me(); }
       function owner() { return cur().createdBy.email == me(); }
       function manage() { return isAdmin() || (isContributor() && owner()); }
+      // Deleted requests: kept 30 days (only admins restore), then removed for good (same numbers as requests.js)
+      function deletedFor(days) { return request.time > cur().archivedAt + duration.value(days, 'd'); }
+      function parentNow() { return get(/databases/$(database)/documents/requests/$(id)).data; }
+      function purgeable() {
+        return isAdmin() && parentNow().archived == true
+          && request.time > parentNow().archivedAt + duration.value(30, 'd');
+      }
 
       allow read: if member();
 
       allow create: if canRequest()
         && nxt().status == 'open' && nxt().archived == false
         && nxt().createdBy.email == me()
-        && nxt().skusDelivered == 0 && nxt().assignedTo == null && nxt().emailThread == null;
+        && nxt().skusDelivered == 0 && nxt().assignedTo == null && nxt().emailThread == null
+        && nxt().workTypes is list && nxt().workTypes.size() > 0 && nxt().workTypes.size() <= 20;
 
       allow update: if member() && (
         // Admin edits (Open or On hold)
         (manage() && cur().archived == false && cur().status in ['open', 'on_hold'] && nxt().status == cur().status
-          && changed(['name', 'nameLower', 'subject', 'instructions', 'priority', 'dueDate',
-                      'skuCount', 'imageCount', 'skuCodes', 'requestFolder', 'updatedAt']))
+          && changed(['name', 'nameLower', 'subject', 'workTypes', 'instructions', 'priority', 'dueDate',
+                      'skuCount', 'imageCount', 'skuCodes', 'requestFolder', 'fileVersions', 'currentVersion', 'updatedAt'])
+          && (!('fileVersions' in nxt()) || (nxt().fileVersions is list && nxt().fileVersions.size() <= 50)))
         // Contributor starts work
         || (canWork() && cur().archived == false && cur().status == 'open'
           && nxt().status == 'in_progress' && nxt().assignedTo.email == me()
@@ -74,7 +86,7 @@ service cloud.firestore {
           && changed(['status', 'holdReason', 'updatedAt']))
         // Upload: all SKUs → completed, some → on_hold with a comment
         || (canWork() && mine() && cur().archived == false && cur().status == 'in_progress'
-          && nxt().skusDelivered > cur().skusDelivered && nxt().skusDelivered <= cur().skuCount
+          && nxt().skusDelivered > cur().get('skusDelivered', 0) && nxt().skusDelivered <= cur().skuCount
           && ((nxt().status == 'completed' && nxt().skusDelivered == cur().skuCount)
               || (nxt().status == 'on_hold' && nxt().skusDelivered < cur().skuCount && nxt().holdReason.size() > 0))
           && changed(['status', 'holdReason', 'skusDelivered', 'imagesDelivered', 'output',
@@ -82,15 +94,19 @@ service cloud.firestore {
         // Delete (archive), not while someone is working on it
         || (manage() && cur().archived == false && cur().status != 'in_progress' && nxt().archived == true
           && changed(['archived', 'archivedAt', 'archivedBy', 'updatedAt']))
-        // Restore within 30 days
-        || (manage() && cur().archived == true && nxt().archived == false
+        // Restore within 30 days: admins only
+        || (isAdmin() && cur().archived == true && nxt().archived == false
           && request.time < cur().archivedAt + duration.value(30, 'd')
-          && changed(['archived', 'archivedAt', 'archivedBy', 'updatedAt']))
+          && changed(['archived', 'archivedAt', 'archivedBy', 'purgeReminderAt', 'updatedAt']))
+        // Admin: note that the removal reminder was emailed (from day 27, 3 days before removal)
+        || (isAdmin() && cur().archived == true && nxt().archived == true && deletedFor(27)
+          && changed(['purgeReminderAt']))
         // Remember the email thread (once)
         || (cur().emailThread == null && changed(['emailThread']))
       );
 
-      allow delete: if false;
+      // Permanent removal: admins only, 30 days after the request was deleted
+      allow delete: if isAdmin() && cur().archived == true && deletedFor(30);
 
       /* SKUs of a request */
       match /skus/{sku} {
@@ -99,24 +115,90 @@ service cloud.firestore {
         allow read: if member();
         allow create: if manageParent() && parentAfter().status in ['open', 'on_hold']
           && request.resource.data.status == 'pending';
-        allow delete: if manageParent() && parentAfter().status in ['open', 'on_hold'] && resource.data.status == 'pending';
+        allow delete: if (manageParent() && parentAfter().status in ['open', 'on_hold'] && resource.data.status == 'pending')
+          || purgeable();
         allow update: if
           (manageParent() && parentAfter().status in ['open', 'on_hold']
             && resource.data.status == 'pending' && request.resource.data.status == 'pending'
             && request.resource.data.skuCode == resource.data.skuCode)
-          || (canWork() && parentAfter().assignedTo.email == me()
+          // Upload: only together with the request's own update in the same save (its rule checks
+          // the role and the assigned editor). One document read per SKU, so a save with many SKUs
+          // stays inside Firestore's limit of 20 reads per transaction.
+          || (signedIn() && parentAfter().assignedTo.email == me() && parentAfter().updatedAt == request.time
             && resource.data.status == 'pending' && request.resource.data.status == 'delivered'
             && request.resource.data.deliveredBy.email == me()
             && changed(['status', 'deliveredImages', 'deliveredBy', 'deliveredAt', 'outputFolderId']));
       }
 
-      /* History: add in your own name; only the email result can be updated; never deleted */
+      /* History: add in your own name; only the email result can be updated; removed only with the request (after 30 days) */
       match /history/{entry} {
         allow read: if member();
         allow create: if member() && request.resource.data.byEmail == me() && request.resource.data.at == request.time;
         allow update: if member() && changed(['emailStatus', 'emailError']);
-        allow delete: if false;
+        allow delete: if purgeable();
       }
+    }
+
+    /* ---------- Record of permanent removals (admins) ---------- */
+    match /purgeLog/{entry} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.byEmail == me() && request.resource.data.at == request.time;
+      allow update, delete: if false;
+    }
+
+    /* ---------- Help & support tickets (stored as "feedback") ---------- */
+    match /feedback/{entry} {
+      function f() { return request.resource.data; }
+      function ownTicket() { return member() && resource.data.byEmail == me(); }
+      function okAttachments(d) { return !('attachments' in d) || (d.attachments is list && d.attachments.size() <= 5); }
+      allow create: if member() && f().byEmail == me() && f().status == 'new' && f().at == request.time
+        && f().type in ['problem', 'suggestion', 'question']
+        && f().message is string && f().message.size() > 0 && f().message.size() <= 2000
+        && (!('subject' in f()) || (f().subject is string && f().subject.size() <= 150))
+        && (!('requestId' in f()) || (f().requestId is string && f().requestId.size() <= 100
+            && f().requestName is string && f().requestName.size() <= 200))
+        && okAttachments(f());
+      allow read: if isAdmin() || ownTicket();
+      // Admins: status, replies counter, legacy single reply. Owner: email result, replies counter, resolve/reopen.
+      allow update: if f().status in ['new', 'resolved'] && (
+        (isAdmin() && changed(['status', 'resolvedBy', 'resolvedAt', 'adminReply', 'lastUpdateAt', 'replyCount', 'lastReplyBy', 'emailStatus']))
+        || (ownTicket() && changed(['emailStatus', 'status', 'resolvedBy', 'resolvedAt', 'lastUpdateAt', 'replyCount', 'lastReplyBy'])));
+      allow delete: if false;
+
+      // Conversation: the ticket's owner and admins can read and reply
+      match /replies/{reply} {
+        function ticket() { return get(/databases/$(database)/documents/feedback/$(entry)).data; }
+        allow read: if isAdmin() || (member() && ticket().byEmail == me());
+        allow create: if (isAdmin() || (member() && ticket().byEmail == me()))
+          && request.resource.data.byEmail == me() && request.resource.data.at == request.time
+          && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+          && okAttachments(request.resource.data)
+          // Text, screenshots, or both
+          && (request.resource.data.text.size() > 0
+              || ('attachments' in request.resource.data && request.resource.data.attachments.size() > 0));
+        allow update, delete: if false;
+      }
+    }
+
+    /* ---------- Notifications (the bell next to "Raise request") ----------
+       Sent by the person who acted, to the people a request concerns. Only the receiver
+       can read them, mark them read, or delete them. */
+    match /notifications/{entry} {
+      function n() { return request.resource.data; }
+      allow create: if member() && n().byEmail == me() && n().to is string && n().to != me()
+        && n().read == false && n().at == request.time && n().kind in ['request', 'feedback']
+        && n().keys().hasOnly(['to', 'kind', 'requestId', 'ticketId', 'requestName', 'event', 'message', 'byEmail', 'byName', 'at', 'read'])
+        && n().message is string && n().message.size() <= 600
+        && n().requestName is string && n().requestName.size() <= 200;
+      allow read: if member() && resource.data.to == me();
+      allow update: if member() && resource.data.to == me() && changed(['read']) && n().read == true;
+      allow delete: if member() && resource.data.to == me();
+    }
+
+    /* ---------- Settings: team list (everyone reads, admins write) ---------- */
+    match /settings/{key} {
+      allow read: if member();
+      allow write: if isAdmin();
     }
   }
 }

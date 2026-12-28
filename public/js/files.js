@@ -1,7 +1,7 @@
 // "View files" popup: browses an output folder (SKU subfolders, 1000+ images) with search and infinite scroll.
 import { ensureGoogleToken } from "./auth.js";
 import { listChildren, folderLink, fileLink, isFolder } from "./drive.js";
-import { modal, toast, esc, formatBytes, copyText, downloadText, ICONS } from "./ui.js";
+import { modal, toast, esc, formatBytes, copyText, downloadText, ICONS, plural, safeUrl, reportError } from "./ui.js";
 
 const BATCH = 120;
 
@@ -50,7 +50,7 @@ export function openFiles(req) {
       items = list;
       applyFilter();
     } catch (err) {
-      if (mine === loadId) m.$(".v-status").textContent = "Couldn't load files: " + err.message;
+      if (mine === loadId) m.$(".v-status").innerHTML = `<span class="error-inline">Couldn't load the files. ${esc(reportError(err, "list files"))}</span>`;
     }
   }
 
@@ -60,7 +60,7 @@ export function openFiles(req) {
     rendered = 0;
     m.$(".v-grid").innerHTML = "";
     const folders = items.filter(isFolder).length;
-    m.$(".v-count").textContent = `${items.length - folders} files${folders ? ` · ${folders} folders` : ""}${s ? ` · ${filtered.length} match` : ""}`;
+    m.$(".v-count").textContent = `${plural(items.length - folders, "file")}${folders ? ` · ${plural(folders, "folder")}` : ""}${s ? ` · ${filtered.length} ${filtered.length === 1 ? "match" : "matches"}` : ""}`;
     m.$(".v-status").textContent = filtered.length ? "" : (s ? "No files match your search." : "This folder is empty.");
     renderMore();
   }
@@ -79,9 +79,9 @@ export function openFiles(req) {
     }
     const ext = item.name.includes(".") ? item.name.split(".").pop() : "file";
     const img = item.thumbnailLink
-      ? `<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(item.thumbnailLink.replace(/=s\d+$/, "=s320"))}" onerror="this.parentNode.classList.add('no-thumb');this.remove()">`
+      ? `<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(safeUrl(item.thumbnailLink.replace(/=s\d+$/, "=s320")))}" onerror="this.parentNode.classList.add('no-thumb');this.remove()">`
       : "";
-    return `<a class="tile" href="${esc(item.webViewLink || fileLink(item.id))}" target="_blank" rel="noopener" title="${esc(item.name)}">
+    return `<a class="tile" href="${esc(safeUrl(item.webViewLink) || fileLink(item.id))}" target="_blank" rel="noopener noreferrer" title="${esc(item.name)}">
       <div class="thumb${img ? "" : " no-thumb"}" data-ext="${esc(ext)}">${img}</div>
       <div class="tile-name">${esc(item.name)}</div><div class="tile-size">${formatBytes(item.size)}</div></a>`;
   }
@@ -109,7 +109,7 @@ export function openFiles(req) {
     const files = filtered.filter(i => !isFolder(i));
     if (!files.length) return toast("No files to copy.");
     await copyText(files.map(f => `${f.name}\t${f.webViewLink || fileLink(f.id)}`).join("\n"));
-    toast(`Copied ${files.length} links`, "success");
+    toast(`Copied ${plural(files.length, "link")}.`, "success");
   });
   m.$(".v-csv").addEventListener("click", () => {
     const files = filtered.filter(i => !isFolder(i));

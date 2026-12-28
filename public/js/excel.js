@@ -1,9 +1,20 @@
 // Reads SKU sheets: Excel (.xlsx/.xls), CSV, or a Google Sheet link (exported as CSV).
 //  kind "sku"  → one row per SKU:   SKU code | Image count | Files link | Notes
 //  kind "bulk" → one row per IMAGE: SKU code | Image link | Notes   (rows grouped by SKU)
-import * as XLSX from "https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs";
-import { normSku } from "./ui.js";
+import { normSku, AppError } from "./ui.js";
 import { MAX_IMAGES_PER_SKU } from "./config.js";
+
+// Loaded only when a sheet is used, so a slow or blocked CDN never stops the app from opening.
+let xlsxPromise = null;
+export const loadXlsxLib = () => loadXlsx();
+function loadXlsx() {
+  xlsxPromise ??= import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs").catch(err => {
+    xlsxPromise = null;
+    console.error("[ImageRequests] Excel library failed to load", err);
+    throw new AppError("The Excel reader couldn't load. Check your internet connection and try again.");
+  });
+  return xlsxPromise;
+}
 
 const ALIASES = {
   skuCode: ["sku code", "sku", "skucode", "sku_code", "sku id", "sku no"],
@@ -35,7 +46,8 @@ const TEMPLATES = {
   }
 };
 
-export function downloadTemplate(kind = "sku") {
+export async function downloadTemplate(kind = "sku") {
+  const XLSX = await loadXlsx();
   const t = TEMPLATES[kind];
   const ws = XLSX.utils.aoa_to_sheet(t.rows);
   ws["!cols"] = t.widths.map(wch => ({ wch }));
@@ -45,16 +57,28 @@ export function downloadTemplate(kind = "sku") {
 }
 
 /* ---------- read ---------- */
+const MAX_SHEET_BYTES = 20 * 1024 * 1024;
+
 export async function readSheetFile(file, kind) {
+  if (!/\.(xlsx|xls|csv)$/i.test(file.name)) throw new AppError("Choose an Excel (.xlsx, .xls) or CSV file.");
+  if (file.size > MAX_SHEET_BYTES) throw new AppError("This file is larger than 20 MB. Remove unused rows or sheets and try again.");
+  const XLSX = await loadXlsx();
   const isCsv = /\.csv$/i.test(file.name) || file.type === "text/csv";
-  const wb = isCsv
-    ? XLSX.read(await file.text(), { type: "string" })
-    : XLSX.read(await file.arrayBuffer(), { type: "array" });
-  return parseWorkbook(wb, kind);
+  let wb;
+  try {
+    wb = isCsv
+      ? XLSX.read(await file.text(), { type: "string" })
+      : XLSX.read(await file.arrayBuffer(), { type: "array" });
+  } catch (err) {
+    console.error("[ImageRequests] sheet read", err);
+    throw new AppError("This file couldn't be read. Make sure it's a valid Excel or CSV file and isn't password-protected.");
+  }
+  return parseWorkbook(XLSX, wb, kind);
 }
 
-export function readSheetCsv(csvText, kind) {
-  return parseWorkbook(XLSX.read(csvText, { type: "string" }), kind);
+export async function readSheetCsv(csvText, kind) {
+  const XLSX = await loadXlsx();
+  return parseWorkbook(XLSX, XLSX.read(csvText, { type: "string" }), kind);
 }
 
 // https://docs.google.com/spreadsheets/d/<ID>/edit… → <ID>
@@ -63,7 +87,7 @@ export function googleSheetId(url) {
   return m ? m[1] : null;
 }
 
-function parseWorkbook(wb, kind) {
+function parseWorkbook(XLSX, wb, kind) {
   const sheet = wb.Sheets[wb.SheetNames[0]];
   if (!sheet) return { rows: [], errors: ["The file has no sheets."] };
   const grid = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false, defval: "" });

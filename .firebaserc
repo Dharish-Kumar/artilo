@@ -1,6 +1,7 @@
 {
   "projects": {
-    "y": "imageediting-ticketing-system"
+    "y": "imageediting-ticketing-system",
+    "Y": "imageediting-ticketing-system"
   },
   "targets": {},
   "etags": {}

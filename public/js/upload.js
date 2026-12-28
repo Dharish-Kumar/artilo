@@ -2,11 +2,12 @@
 // all SKUs done = Completed, some = On hold (comment required) → email in the thread.
 import { db, collection, doc, getDoc, getDocs, query, orderBy } from "./firebase.js";
 import { getUser, ensureGoogleToken } from "./auth.js";
-import { ALLOWED_EXTENSIONS, DRIVE_OUTPUT_FOLDER_ID, MAX_SKUS_PER_UPLOAD, UPLOAD_CONCURRENCY } from "./config.js";
-import { modal, toast, esc, formatBytes, slugify, todayStr, runPool, copyText, ICONS } from "./ui.js";
+import { ALLOWED_EXTENSIONS, DRIVE_OUTPUT_FOLDER_ID, UPLOAD_CONCURRENCY } from "./config.js";
+import { modal, toast, esc, formatBytes, slugify, todayStr, runPool, copyText, ICONS, plural, safeUrl, reportError, friendlyError } from "./ui.js";
 import { createUniqueFolder, findOrCreateFolder, uploadFile } from "./drive.js";
 import { checkFolder } from "./folder-check.js";
-import { recordUpload } from "./requests.js";
+import { recordUpload, SKUS_PER_UPLOAD } from "./requests.js";
+import { AppError } from "./ui.js";
 import { emailAfter } from "./email.js";
 import { openFiles } from "./files.js";
 
@@ -17,7 +18,8 @@ const list = (items, max = 8) =>
 export async function openUpload(req) {
   const m = modal({
     title: `Upload output · ${req.name}`,
-    subtitle: esc(`${req.skuCount} SKUs · ${req.imageCount} images`),
+    subtitle: esc(`${plural(req.skuCount, "SKU")} · ${plural(req.imageCount, "image")}`),
+    backdropClose: false,
     body: `<div class="u-body"><div class="spinner"></div></div>
            <input type="file" class="u-input" webkitdirectory directory multiple hidden>`
   });
@@ -25,8 +27,27 @@ export async function openUpload(req) {
   const input = m.$(".u-input");
   const w = { skus: [], report: null, root: null, folders: new Map(), files: 0, bytes: 0, failed: [], comment: "", token: null };
 
-  const skuSnap = await getDocs(query(collection(db, "requests", req.id, "skus"), orderBy("skuCode")));
-  w.skus = skuSnap.docs.map(d => d.data());
+  // Folder upload needs a desktop browser
+  if (!("webkitdirectory" in input) || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    body.innerHTML = `
+      <div class="center">
+        <div class="result-icon hold">${ICONS.warn}</div>
+        <h3>Use a computer to upload</h3>
+        <p class="muted">Folder upload works in Chrome, Edge, Firefox or Safari on a computer. It isn't supported on phones and tablets.</p>
+        <div class="modal-actions center"><button class="btn btn-primary" data-close>OK</button></div>
+      </div>`;
+    return;
+  }
+
+  try {
+    const skuSnap = await getDocs(query(collection(db, "requests", req.id, "skus"), orderBy("skuCode")));
+    w.skus = skuSnap.docs.map(d => d.data());
+  } catch (err) {
+    body.innerHTML = `
+      <div class="alert alert-error">The SKU list couldn't be loaded. ${esc(reportError(err, "upload load"))}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" data-close>Close</button></div>`;
+    return;
+  }
   const pending = w.skus.filter(s => s.status !== "delivered");
 
   const busy = on => {
@@ -38,10 +59,10 @@ export async function openUpload(req) {
   /* ---------- step: pick ---------- */
   function pickStep() {
     body.innerHTML = `
-      <label class="dropzone u-pick">
+      <label class="dropzone u-pick" tabindex="0" role="button">
         ${ICONS.uploadFolder}
         <strong>Choose output folder</strong>
-        <span class="muted small">Folders only. Zip files and single files aren't accepted.</span>
+        <span class="muted small">Pick a folder. Zip files and single files aren't accepted.</span>
       </label>
       <ul class="rules">
         <li>Inside the folder, make one subfolder per SKU, named with the SKU code, with its images inside.</li>
@@ -49,7 +70,8 @@ export async function openUpload(req) {
         <li>Saved in Drive as <code>${esc(req.output?.folderName || `${slugify(req.name)}_${todayStr()}`)}</code></li>
         <li>Keep this tab open until the upload finishes.</li>
       </ul>`;
-    body.querySelector(".u-pick").addEventListener("click", () => input.click());
+    body.querySelector(".u-pick").addEventListener("click", e => { e.preventDefault(); input.click(); });
+    body.querySelector(".u-pick").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
   }
 
   input.addEventListener("change", () => {
@@ -65,21 +87,21 @@ export async function openUpload(req) {
   function reviewStep(error = "") {
     const r = w.report;
     const needComment = r.pendingAfter.length > 0 || r.mismatches.length > 0;
-    const tooMany = r.groups.length > MAX_SKUS_PER_UPLOAD;
+    const tooMany = r.groups.length > SKUS_PER_UPLOAD;
     body.innerHTML = `
       <dl class="summary">
         <dt>Selected folder</dt><dd>${esc(r.rootName)}</dd>
         <dt>SKUs in this upload</dt><dd>${r.groups.length} of ${pending.length} pending</dd>
-        <dt>Images</dt><dd>${r.totalFiles} (${formatBytes(r.totalBytes)})</dd>
+        <dt>Images</dt><dd>${r.totalFiles} <span class="muted">(${formatBytes(r.totalBytes)})</span></dd>
         <dt>After this upload</dt><dd>${r.pendingAfter.length === 0
           ? `<span class="badge badge-completed">Completed</span>`
-          : `<span class="badge badge-on_hold">On hold</span> <span class="muted small">${r.pendingAfter.length} SKU(s) still pending</span>`}</dd>
+          : `<span class="badge badge-on_hold">On hold</span> <span class="muted small">${plural(r.pendingAfter.length, "SKU")} still pending</span>`}</dd>
       </dl>
       ${r.errors.map(e => `<div class="alert alert-error"><strong>${esc(e.title)}</strong>${e.items.length ? list(e.items) : ""}</div>`).join("")}
-      ${tooMany ? `<div class="alert alert-error">Upload at most ${MAX_SKUS_PER_UPLOAD} SKUs at a time.</div>` : ""}
+      ${tooMany ? `<div class="alert alert-error">Upload at most ${SKUS_PER_UPLOAD} SKUs at a time. Choose a folder with fewer SKU folders, then upload the rest.</div>` : ""}
       ${r.mismatches.length ? `<div class="alert alert-warn"><strong>Image count differs from the request:</strong>${list(r.mismatches.map(x => `${x.skuCode}: ${x.got} of ${x.expected}`))}</div>` : ""}
       ${r.pendingAfter.length && !r.errors.length ? `<div class="alert alert-info">Not in this upload: ${esc(r.pendingAfter.slice(0, 10).join(", "))}${r.pendingAfter.length > 10 ? ` and ${r.pendingAfter.length - 10} more` : ""}.</div>` : ""}
-      ${r.skipped ? `<p class="hint">${r.skipped} system file(s) will be skipped.</p>` : ""}
+      ${r.skipped ? `<p class="hint">${plural(r.skipped, "system file")} (like .DS_Store) will be skipped.</p>` : ""}
       ${needComment && !r.errors.length ? `
         <label class="form-label">${r.pendingAfter.length ? "Why is the rest on hold? *" : "Note about the image count *"}
           <textarea class="input u-comment" rows="3" placeholder="${r.pendingAfter.length ? "SKU 8901234567891 is waiting for a reference image" : "2 angles weren't available for this SKU"}">${esc(w.comment)}</textarea>
@@ -88,15 +110,19 @@ export async function openUpload(req) {
       <div class="modal-actions">
         <button class="btn btn-ghost u-again">Choose another folder</button>
         <button class="btn btn-primary u-start" ${r.errors.length || tooMany ? "disabled" : ""}>
-          ${r.errors.length ? "Fix the folder to continue" : `Upload ${r.totalFiles} images`}</button>
+          ${r.errors.length ? "Fix the folder to continue" : `Upload ${plural(r.totalFiles, "image")}`}</button>
       </div>`;
     body.querySelector(".u-again").addEventListener("click", () => input.click());
     body.querySelector(".u-comment")?.addEventListener("input", e => { w.comment = e.target.value; });
     body.querySelector(".u-start").addEventListener("click", () => {
+      if (needComment && w.comment.trim().length < 3) {
+        reviewStep(r.pendingAfter.length ? "Write why the remaining SKUs are on hold." : "Add a note about the image count.");
+        body.querySelector(".u-comment")?.focus();
+        return;
+      }
       const tokenReady = ensureGoogleToken(); // inside the click
       tokenReady.catch(() => {});
       w.token = tokenReady;
-      if (needComment && w.comment.trim().length < 3) return reviewStep("Add the comment first.");
       run(tokenReady, r.groups.flatMap(g => g.files.map(file => ({ skuCode: g.skuCode, file }))));
     });
   }
@@ -117,7 +143,7 @@ export async function openUpload(req) {
     const bar = body.querySelector(".u-bar");
     if (!bar) return;
     bar.style.width = `${pct.toFixed(1)}%`;
-    body.querySelector(".u-files").textContent = `${w.files} / ${r.totalFiles} images`;
+    body.querySelector(".u-files").textContent = `${w.files} of ${plural(r.totalFiles, "image")}`;
     body.querySelector(".u-bytes").textContent = `${formatBytes(w.bytes)} of ${formatBytes(r.totalBytes)}`;
     body.querySelector(".u-now").textContent = active.length ? `Now: ${active.join(", ")}` : "";
   }
@@ -129,7 +155,8 @@ export async function openUpload(req) {
     try {
       await tokenReady;
       const fresh = (await getDoc(doc(db, "requests", req.id))).data();
-      if (fresh?.status !== "in_progress") throw new Error("This request is no longer In progress. Resume it first.");
+      if (fresh?.archived) throw new AppError("This request was deleted, so nothing was uploaded.");
+      if (fresh?.status !== "in_progress") throw new AppError("This request is no longer In progress, so nothing was uploaded. Resume it first.");
       if (!w.root) {
         setTitle("Preparing the output folder…");
         w.root = fresh.output?.folderId
@@ -143,7 +170,7 @@ export async function openUpload(req) {
         }
       }
     } catch (err) {
-      return failStep(err.message, []);
+      return failStep(reportError(err, "upload prepare"), []);
     }
 
     setTitle(`Uploading to “${w.root.name}”`);
@@ -163,14 +190,15 @@ export async function openUpload(req) {
         w.files++;
         w.bytes += job.file.size;
       } catch (err) {
-        failed.push({ ...job, error: err.message });
+        console.error("[ImageRequests] upload file", job.file.name, err);
+        failed.push({ ...job, error: friendlyError(err, "Upload failed") });
       } finally {
         active.delete(label);
         schedule();
       }
     });
     if (failed.length) {
-      return failStep(`${failed.length} file(s) couldn't be uploaded. The others are safe in Drive. Retry uploads only the failed ones.`, failed);
+      return failStep(`${plural(failed.length, "file")} couldn't be uploaded. The others are safe in Drive. Click Retry to upload only the failed ones.`, failed);
     }
     await record();
   }
@@ -189,23 +217,46 @@ export async function openUpload(req) {
       doneStep(res);
       emailAfter(req.id, res.historyId, w.token);
     } catch (err) {
-      failStep(`All files are in Drive, but the request couldn't be updated: ${err.message}`, [], true);
+      const why = err?.code === "permission-denied" || err?.code === "firestore/permission-denied"
+        ? await whyDenied(err)
+        : reportError(err, "record upload");
+      failStep(`All files are safely in Drive (“${w.root?.name || "output folder"}”), but the request couldn't be marked as delivered. ${why}`, [], true);
     }
+  }
+
+  // "Permission denied" has a few real causes. Find the one that applies, so the person
+  // (and the admin reading the ticket) knows what to do instead of a generic message.
+  async function whyDenied(err) {
+    reportError(err, "record upload"); // keeps the technical detail in the console and for "Report"
+    const me = getUser();
+    try {
+      const [userSnap, reqSnap] = await Promise.all([getDoc(doc(db, "users", me.email)), getDoc(doc(db, "requests", req.id))]);
+      const u = userSnap.data();
+      const fresh = reqSnap.data();
+      if (!u || u.active !== true) return "Your access to the app was removed. Ask an admin to give it back, then click Retry.";
+      if (!["admin", "editor"].includes(u.role)) return `Your role was changed to ${u.role === "contributor" ? "Contributor" : u.role}, and only Editors and Admins can upload. Ask an admin to make you an Editor, then click Retry.`;
+      if (fresh?.assignedTo?.email && fresh.assignedTo.email !== me.email) return `This request is now assigned to ${fresh.assignedTo.name}, so only they can complete it.`;
+      if (fresh?.status && fresh.status !== "in_progress") return `This request is now ${fresh.status === "on_hold" ? "On hold" : fresh.status === "completed" ? "Completed" : "Open"}. Ask the requester to resume it, then click Retry.`;
+    } catch { /* fall through */ }
+    return "The app's security settings refused the save. This usually means the latest security rules aren't published yet. " +
+      "Admin: run `firebase deploy --only firestore:rules`. Then click Retry: the files don't need to be uploaded again.";
   }
 
   /* ---------- step: done / failed ---------- */
   function doneStep(res) {
     const completed = res.status === "completed";
-    toast(completed ? `"${req.name}" is completed.` : `"${req.name}" is on hold. ${res.remaining} SKU(s) pending.`, "success");
+    if (res.alreadySaved) {
+      toast(`"${req.name}" was already saved. Nothing else to do.`, "success");
+    } else toast(completed ? `"${req.name}" is completed.` : `"${req.name}" is on hold. ${plural(res.remaining, "SKU")} pending.`, "success");
     body.innerHTML = `
       <div class="center">
         <div class="result-icon ${completed ? "ok" : "hold"}">${completed ? ICONS.check : ICONS.pause}</div>
         <h3>${completed ? "Request completed" : "Partial delivery saved"}</h3>
-        <p class="muted">${w.report.groups.length} SKU(s), ${w.report.totalFiles} images uploaded.
-          ${completed ? "Every SKU is delivered." : `${res.remaining} SKU(s) still pending. The request is On hold with your comment.`}
-          The requester is being emailed.</p>
+        <p class="muted">${plural(w.report.groups.length, "SKU")} and ${plural(w.report.totalFiles, "image")} uploaded.
+          ${completed ? "Every SKU is delivered." : `${plural(res.remaining, "SKU")} still pending. The request is On hold with your comment.`}
+          The requester will get an email.</p>
         <div class="link-box">
-          <a href="${esc(w.root.link)}" target="_blank" rel="noopener">${esc(w.root.name)}</a>
+          <a href="${esc(safeUrl(w.root.link))}" target="_blank" rel="noopener noreferrer">${esc(w.root.name)}</a>
           <button class="btn btn-ghost btn-sm u-copy">Copy link</button>
         </div>
         <div class="modal-actions center">
@@ -213,7 +264,7 @@ export async function openUpload(req) {
           <button class="btn btn-primary" data-close>Done</button>
         </div>
       </div>`;
-    body.querySelector(".u-copy").addEventListener("click", async () => { await copyText(w.root.link); toast("Link copied", "success"); });
+    body.querySelector(".u-copy").addEventListener("click", async () => { await copyText(w.root.link); toast("Link copied.", "success"); });
     body.querySelector(".u-view").addEventListener("click", () => {
       m.close();
       openFiles({ ...req, output: { folderId: w.root.id, folderName: w.root.name, folderLink: w.root.link } });
@@ -225,7 +276,8 @@ export async function openUpload(req) {
     w.failed = failed;
     body.innerHTML = `
       <div class="alert alert-error">${esc(message)}</div>
-      ${failed.length ? `<ul class="fail-list">${failed.slice(0, 200).map(f => `<li>${esc(f.skuCode)}/${esc(f.file.name)} <span class="muted">(${esc(f.error)})</span></li>`).join("")}</ul>` : ""}
+      ${failed.length ? `<ul class="fail-list">${failed.slice(0, 200).map(f => `<li>${esc(f.skuCode)}/${esc(f.file.name)} <span class="muted">— ${esc(f.error)}</span></li>`).join("")}</ul>
+        ${failed.length > 200 ? `<p class="hint">…and ${failed.length - 200} more</p>` : ""}` : ""}
       <div class="modal-actions">
         <button class="btn btn-ghost" data-close>Close</button>
         <button class="btn btn-primary u-retry">Retry</button>

@@ -5,18 +5,20 @@ import { db, doc, getDoc, getDocs, collection, query, orderBy, limit, updateDoc 
 import { currentToken, gmailAllowed, getUser } from "./auth.js";
 import { EMAIL_EVENTS, EMAIL_CC } from "./config.js";
 import { renderEmail } from "./email-template.js";
-import { toast } from "./ui.js";
+import { toast, AppError } from "./ui.js";
+import { sendActivityMessages } from "./notifications.js";
 
 /** After a saved change: wait for the Google token asked for at the click, then email. */
 export async function emailAfter(requestId, historyId, tokenPromise) {
   if (!historyId) return;
+  sendActivityMessages(requestId, historyId); // in-app messages (no Google permission needed)
   try { await tokenPromise; } catch { /* handled below: no token → failed */ }
   const result = await notify(requestId, historyId);
-  if (result === "failed") toast("Saved, but the email couldn't be sent. Use Resend email in History.", "error", 7000);
+  if (result === "failed") toast("Saved, but the email couldn't be sent. Open History to send it again.", "error", 8000);
 }
 
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
-const SKU_EVENTS = ["created", "edited", "partial_delivery", "completed"];
+const SKU_EVENTS = ["created", "edited", "revised", "partial_delivery", "completed"];
 
 function b64utf8(str) {
   const bytes = new TextEncoder().encode(str);
@@ -44,14 +46,32 @@ function buildMime({ fromName, from, to, cc, subject, html, inReplyTo }) {
 
 async function gmail(path, init = {}) {
   const token = currentToken();
-  if (!token) throw new Error("Google permission expired. Use Resend email in History.");
+  if (!token) throw new AppError("Google access wasn't given or has expired. Click Send email and allow access.");
   const res = await fetch(GMAIL + path, {
     ...init,
     headers: { ...(init.headers || {}), Authorization: `Bearer ${token}`, "Content-Type": "application/json" }
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body?.error?.message || `Gmail error ${res.status}`);
+  if (!res.ok) {
+    console.error("[ImageRequests] Gmail", res.status, body?.error);
+    throw new AppError(
+      res.status === 401 ? "Google access expired. Click Send email to try again."
+        : res.status === 403 ? "Gmail didn't allow sending. Click Send email and allow sending email in the Google window."
+          : res.status === 429 ? "Gmail's sending limit was reached. Try again later."
+            : res.status === 400 ? "The email couldn't be built. Check that the requester's email address is valid."
+              : "Gmail is having trouble right now. Try again in a few minutes.");
+  }
   return body;
+}
+
+/** A plain email (feedback, reminders) from the signed-in person's Gmail. Throws AppError on failure. */
+export async function sendEmail({ to, cc = [], subject, html }) {
+  const me = getUser();
+  const list = [...new Set(to.map(e => String(e || "").toLowerCase()).filter(Boolean))];
+  if (!list.length) throw new AppError("No admin email address is set up. Ask an admin to open the Users page once.");
+  if (!gmailAllowed()) throw new AppError("Permission to send email wasn't given. Try again and tick the Gmail permission in the Google window.");
+  const raw = buildMime({ fromName: me.name, from: me.email, to: list, cc: cc.filter(e => !list.includes(e)), subject, html, inReplyTo: null });
+  await gmail("/messages/send", { method: "POST", body: JSON.stringify({ raw }) });
 }
 
 /** Send the email for one history entry. Never throws: the result is saved on the entry. */
@@ -64,8 +84,8 @@ export async function notify(requestId, historyId, { force = false } = {}) {
     const req = reqSnap.data();
     const hist = histSnap.data();
     if (!req || !hist) return "missing";
-    if (!force && !EMAIL_EVENTS.includes(hist.event)) return "off";
-    if (!gmailAllowed()) throw new Error("Gmail permission wasn't granted. Sign in again and allow sending email.");
+    if (!force && !EMAIL_EVENTS.includes(hist.event === "revised" ? "edited" : hist.event)) return "off"; // new files follow the "edited" setting
+    if (!gmailAllowed()) throw new AppError("Permission to send email wasn't given. Click Send email and tick the Gmail permission in the Google window.");
 
     const skus = SKU_EVENTS.includes(hist.event)
       ? (await getDocs(query(collection(reqRef, "skus"), orderBy("skuCode"), limit(300)))).docs.map(d => d.data())
@@ -74,7 +94,7 @@ export async function notify(requestId, historyId, { force = false } = {}) {
     const cc = [...new Set([req.assignedTo?.email, ...EMAIL_CC].map(e => String(e || "").toLowerCase()))]
       .filter(e => e && !to.includes(e));
     const thread = req.emailThread;
-    const subject = thread?.subject || `[Image Request] ${req.name} - ${req.subject}`;
+    const subject = thread?.subject || `[Artilo] ${req.name} - ${req.subject}`;
     const html = renderEmail({ requestId, req, hist, skus, appUrl: location.origin });
 
     const raw = buildMime({ fromName: me.name, from: me.email, to, cc, subject, html, inReplyTo: thread?.messageId || null });
@@ -90,7 +110,11 @@ export async function notify(requestId, historyId, { force = false } = {}) {
     await updateDoc(histRef, { emailStatus: "sent", emailError: "" });
     return "sent";
   } catch (err) {
-    await updateDoc(histRef, { emailStatus: "failed", emailError: String(err.message).slice(0, 300) }).catch(() => {});
+    if (!err?.userFacing) console.error("[ImageRequests] email", err);
+    const reason = err?.userFacing ? err.message
+      : !navigator.onLine ? "You were offline when the email was sent."
+        : "The email couldn't be sent. Please try again.";
+    await updateDoc(histRef, { emailStatus: "failed", emailError: reason.slice(0, 300) }).catch(() => {});
     return "failed";
   }
 }

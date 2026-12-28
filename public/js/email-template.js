@@ -1,4 +1,5 @@
 // HTML for activity emails. Plain tables + inline styles so Gmail and Outlook show it the same.
+import { formatDay, priorityLabel, FIELD_LABEL, fieldValue, safeUrl, plural } from "./ui.js";
 
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -18,6 +19,7 @@ const HEADLINE = {
   on_hold: "Request put on hold",
   resumed: "Work resumed",
   edited: "Request updated",
+  revised: "New files uploaded",
   completed: "Request completed",
   archived: "Request deleted",
   restored: "Request restored"
@@ -31,11 +33,11 @@ const istTime = ts => {
   }) + " IST";
 };
 
-const button = (href, label, primary) => href
-  ? `<a href="${esc(href)}" style="display:inline-block;padding:10px 18px;margin:4px 8px 4px 0;border-radius:8px;` +
+const button = (href, label, primary) => safeUrl(href)
+  ? `<a href="${esc(safeUrl(href))}" style="display:inline-block;padding:10px 18px;margin:4px 8px 4px 0;border-radius:8px;` +
     `font-weight:600;font-size:14px;text-decoration:none;${primary
-      ? "background:#2563EB;color:#ffffff;"
-      : "background:#ffffff;color:#2563EB;border:1px solid #2563EB;"}">${esc(label)}</a>`
+      ? "background:#4F46E5;color:#ffffff;"
+      : "background:#ffffff;color:#4F46E5;border:1px solid #4F46E5;"}">${esc(label)}</a>`
   : "";
 
 const row = (label, value) => value
@@ -46,7 +48,7 @@ const row = (label, value) => value
 export function renderEmail({ requestId, req, hist, skus, appUrl }) {
   const [label, bg, fg] = STATUS[req.status] || STATUS.open;
   const badge = `<span style="background:${bg};color:${fg};padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600">${label}</span>`;
-  const progress = `${req.skusDelivered || 0} of ${req.skuCount} SKUs · ${req.imagesDelivered || 0} of ${req.imageCount} images`;
+  const progress = `${req.skusDelivered || 0} of ${plural(req.skuCount, "SKU")} · ${req.imagesDelivered || 0} of ${plural(req.imageCount, "image")}`;
   const requestLink = appUrl ? `${appUrl.replace(/\/$/, "")}/?request=${encodeURIComponent(requestId)}` : "";
 
   const comment = hist.comment
@@ -55,9 +57,9 @@ export function renderEmail({ requestId, req, hist, skus, appUrl }) {
       `${esc(hist.comment).replace(/\n/g, "<br>")}</div>`
     : "";
 
-  const changes = hist.event === "edited" && hist.after && Object.keys(hist.after).length
+  const changes = ["edited", "revised"].includes(hist.event) && hist.after && Object.keys(hist.after).length
     ? `<div style="margin:12px 0;font-size:13px;color:#0F172A">` + Object.keys(hist.after).map(k =>
-        `<div><b>${esc(k)}</b>: <s style="color:#94A3B8">${esc(hist.before?.[k] ?? "—")}</s> → ${esc(hist.after[k] ?? "—")}</div>`
+        `<div><b>${esc(FIELD_LABEL[k] || k)}</b>: <s style="color:#94A3B8">${esc(fieldValue(k, hist.before?.[k]))}</s> → ${esc(fieldValue(k, hist.after[k]))}</div>`
       ).join("") + `</div>`
     : "";
 
@@ -96,17 +98,20 @@ export function renderEmail({ requestId, req, hist, skus, appUrl }) {
     ${row("Status", badge)}
     ${row("Progress", esc(progress))}
     ${row("Subject", esc(req.subject))}
-    ${row("Due date", esc(req.dueDate || ""))}
-    ${row("Priority", esc(req.priority || "normal"))}
+    ${req.workTypes?.length ? row("Type of work", esc(req.workTypes.join(", "))) : ""}
+    ${row("Due date", req.dueDate ? esc(formatDay(req.dueDate)) : "")}
+    ${row("Priority", esc(priorityLabel(req.priority)))}
+    ${row("Instructions", req.instructions ? esc(String(req.instructions).slice(0, 600)).replace(/\n/g, "<br>") : "")}
     ${row("Editor", req.assignedTo ? `${esc(req.assignedTo.name)} (${esc(req.assignedTo.email)})` : "")}
   </table>
   ${comment}${changes}${mismatch}${skuTable}
   <div style="margin-top:16px">
     ${button(requestLink, "Open request", true)}
     ${button(req.output?.folderLink, "Open output folder", false)}
-    ${button(req.requestFolder?.link, "Request files", false)}
+    ${(() => { const v = req.fileVersions?.length ? req.fileVersions[req.fileVersions.length - 1] : null;
+      return v ? button(v.link, `Request files v${v.v}${req.fileVersions.length > 1 ? " (latest)" : ""}`, false) : button(req.requestFolder?.link, "Request files", false); })()}
   </div>
 </td></tr></table>
-<div style="font-size:11px;color:#94A3B8;margin-top:12px">Sent automatically by the Image Editing Request app on behalf of the person named above.</div>
+<div style="font-size:11px;color:#94A3B8;margin-top:12px">Sent automatically by Artilo on behalf of the person named above.</div>
 </td></tr></table></body></html>`;
 }
